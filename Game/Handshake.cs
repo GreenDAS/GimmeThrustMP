@@ -34,36 +34,48 @@ namespace GimmeThrustMP.Game;
 /// </summary>
 internal static class Handshake
 {
+    // Every plugin message starts with this marker, so both sides can tell it from real game text.
+    // The "1" is a protocol version: change it if the message format ever changes.
     public const string Prefix = "PEMP1|";
     private const string PluginName = "GimmeThrustMP";
+    // This DLL's version, sent along so the log shows which build each side runs.
     private static readonly string Version = typeof(Handshake).Assembly.GetName().Version?.ToString() ?? "0";
 
     internal static MethodInfo? NotifyClientMethod;   // SafeZoneNotificationServerSessionComponent.NotifyClient (private static)
 
     // ---------------- guest (client) state ----------------
+    // Idle: nothing sent yet. Waiting: hello sent, no answer yet.
+    // HostHasIt: the host answered. HostLacksIt: gave up after 3 tries.
     private enum GuestState { Idle, Waiting, HostHasIt, HostLacksIt }
     private static GuestState _state;
-    private static Session? _clientSession;
-    private static DateTime _nextSend;
-    private static int _tries;
+    private static Session? _clientSession;   // the world we're in; a change means we joined or left one
+    private static DateTime _nextSend;        // when to send the next hello
+    private static int _tries;                // hellos sent in this world so far
+    // Flags set on the 1 Hz engine tick and acted on in the client scene tick (where sending is safe).
     private static volatile bool _sendHelloNow;
     private static volatile bool _showNotice;
+    // True once the host has answered: host-dependent features may be used.
     public static volatile bool HostHasPlugin;
 
     // ---------------- host (server) state ----------------
+    // Replies waiting to be sent from the server scene tick.
     private static readonly ConcurrentQueue<(IdentityId Player, string Text)> Outbox = new();
+    // Players who said hello, so the host only talks to players who can understand it.
     private static readonly HashSet<IdentityId> PlayersWithPlugin = new();
     private static readonly object HostGate = new();
 
+    // Builds a message line, such as "PEMP1|hello|GimmeThrustMP|1.0.0.0".
     private static string Line(string kind) => $"{Prefix}{kind}|{PluginName}|{Version}";
 
     // ================= engine thread, 1 Hz =================
 
+    /// <summary>Guest side timing: notices joining/leaving a world, schedules hellos and gives up after 3.</summary>
     public static void Tick()
     {
         var client = Sessions.Client;
         if (!ReferenceEquals(client, _clientSession))
         {
+            // Joined, left or switched worlds: start the handshake over.
             _clientSession = client;
             _state = GuestState.Idle;
             _tries = 0;
@@ -80,6 +92,7 @@ internal static class Handshake
         if (client == null)
             return;
 
+        // Still waiting for the host and the next hello is due: send it, or give up after 3.
         if ((_state == GuestState.Idle || _state == GuestState.Waiting) && DateTime.UtcNow >= _nextSend)
         {
             if (_tries >= 3)
@@ -98,6 +111,8 @@ internal static class Handshake
 
     // ================= Scene.Tick postfix (client and server scenes) =================
 
+    /// <summary>Does the actual sending, on the thread that owns each world: the client scene
+    /// sends hellos and shows the notice, the server scene sends queued replies.</summary>
     public static void OnSceneTick(Scene scene)
     {
         var client = Sessions.Client;
@@ -125,6 +140,8 @@ internal static class Handshake
 
     // ================= guest -> host =================
 
+    /// <summary>Guest: sends a line to the host disguised as a "player opened a screen" report.
+    /// SkipWait() fires the network call without waiting for it to finish.</summary>
     private static void SendToHost(Session client, string text)
     {
         try
@@ -145,6 +162,7 @@ internal static class Handshake
         if (screenName == null || !screenName.StartsWith(Prefix, StringComparison.Ordinal))
             return true;
         Log.Write($"Handshake RECV on host from player {player}: '{screenName}'.");
+        // parts: [0] "PEMP1", [1] kind, [2] plugin name, [3] version.
         var parts = screenName.Split('|');
         if (parts.Length >= 4 && parts[1] == "hello" && parts[2] == PluginName)
         {
@@ -157,6 +175,7 @@ internal static class Handshake
         return false;
     }
 
+    /// <summary>Host: has this player said hello (so runs the plugin)?</summary>
     public static bool PlayerHasPlugin(IdentityId player)
     {
         lock (HostGate)
@@ -165,6 +184,9 @@ internal static class Handshake
 
     // ================= host -> guest =================
 
+    /// <summary>Host: sends a line to one player disguised as a safe-zone notification.
+    /// The game addresses network messages by connection (ClientId), so first look up which
+    /// connection belongs to the player's identity.</summary>
     private static void SendToPlayer(Session server, IdentityId player, string text)
     {
         try
@@ -181,6 +203,7 @@ internal static class Handshake
                 Log.Write($"Handshake: no connection found for player {player}; reply dropped.");
                 return;
             }
+            // NotifyClient is private, so it is called through reflection (static: no object, hence null).
             if (NotifyClientMethod?.Invoke(null, new object[] { server, clientId.Value, text }) is NetworkStory story)
                 story.SkipWait();
             Log.Write($"Handshake SEND to player {player} (client {clientId.Value}): '{text}'.");
@@ -210,6 +233,7 @@ internal static class Handshake
 
     // ================= notice =================
 
+    /// <summary>Guest: shows a 10-second on-screen message through the game's own message system.</summary>
     private static void ShowNotice(Session client, string text)
     {
         try
@@ -229,6 +253,7 @@ internal static class Handshake
         }
     }
 
+    /// <summary>Forget the guest-side handshake state.</summary>
     public static void Reset()
     {
         _clientSession = null;

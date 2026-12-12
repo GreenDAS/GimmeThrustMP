@@ -26,12 +26,19 @@ namespace GimmeThrustMP.Game;
 /// - Server thread (Scene.Tick postfix, single player): what each thruster can give right now
 ///   (power/fuel, on/off, thrust-class efficiency at the grid's air density / water), re-read
 ///   about once a second while the selection is shown, then posted back to the UI thread.
+///
+/// The two threads share one "Request" (the current selection) through the Gate lock:
+///   UI thread      writes a new Request whenever the player changes the selection.
+///   server thread  reads it about once a second, computes live values, and posts the new text
+///                  back to the UI thread (Avalonia UI may only be changed on its own thread).
 /// </summary>
 internal static class ThrustGame
 {
+    // Private game fields, looked up by name in Hooks.Declare() (reflection, because they aren't public).
     public static FieldInfo? InspectedBlocksField;
     public static FieldInfo? TerminalScreenField;   // optional: SessionInGameUISessionComponent._terminalScreen
 
+    /// <summary>Everything about one Control Panel selection that both threads need.</summary>
     private sealed class Request
     {
         public required ControlPanelViewModel Vm;
@@ -48,13 +55,19 @@ internal static class ThrustGame
     private static readonly object Gate = new();
     private static Request? _current;      // written on the UI thread, read on the server thread
     private static bool _pending;          // new request not yet evaluated on the server
-    private static int _serverTicks;
-    private static bool _loggedUi, _loggedServer;
+    private static int _serverTicks;       // server ticks since the last live read (60 ticks ~ 1 second)
+    private static bool _loggedUi, _loggedServer;   // log the first hit of each path once, for debugging
 
     // ---------------- UI thread ----------------
 
+    /// <summary>
+    /// UI thread, right after the game rebuilt the Control Panel's block details (the selection
+    /// changed). Collects the selected thrusters, shows their rated thrust at once, and leaves a
+    /// Request for the server thread to add live values to.
+    /// </summary>
     public static void OnDetailsInfoUpdated(ControlPanelViewModel vm)
     {
+        // The game's own details (title, description, icon) for the selection.
         var info = vm.DetailsInfo;
         if (info == null || InspectedBlocksField?.GetValue(vm) is not List<ControlPanelEntityViewModel> blocks || blocks.Count == 0)
         {
@@ -62,6 +75,8 @@ internal static class ThrustGame
             return;
         }
 
+        // Keep only the selected blocks that are thrusters: a block is a thruster when its
+        // composite definition contains a ThrusterDefinition. The definition holds the rated thrust.
         var ids = new List<EntityId>();
         var rated = new List<ThrusterReading>();
         foreach (var b in blocks)
@@ -78,6 +93,7 @@ internal static class ThrustGame
             return;
         }
 
+        // Show the rated values straight away, then hand the selection to the server thread.
         var req = new Request { Vm = vm, Ids = ids, Rated = rated, SelectedBlocks = blocks.Count, Base = info };
         Apply(req, ThrustText.Format(rated, blocks.Count));
         lock (Gate)
@@ -92,6 +108,7 @@ internal static class ThrustGame
         }
     }
 
+    /// <summary>The selection has no thrusters: stop live updates for this panel.</summary>
     private static void Clear(ControlPanelViewModel vm)
     {
         lock (Gate)
@@ -104,8 +121,11 @@ internal static class ThrustGame
     /// <summary>UI thread. Puts base description + our text on the VM.</summary>
     private static void Apply(Request req, string text)
     {
+        // Same text as last time: don't touch the UI (avoids needless redraws every second).
         if (req.LastText == text && req.Shown != null)
             return;
+        // Build a new details object rather than editing the game's: setting DetailsInfo is what
+        // makes the panel redraw, and keeping req.Base untouched lets us rebuild from it later.
         var desc = req.Base.Description;
         var full = string.IsNullOrEmpty(desc) ? text : desc + "\n\n" + text;
         var info = new BlockDetailsInfo(req.Base.Title, full, req.Base.Icon);
@@ -119,6 +139,8 @@ internal static class ThrustGame
     /// <summary>Scene.Tick postfix, every scene. Works only on the in-process server scene.</summary>
     public static void OnSceneTick(Scene scene)
     {
+        // Only the in-process server (single player, or hosting) has the live thruster state.
+        // As a multiplayer guest Sessions.Server is null and nothing happens here.
         var server = Sessions.Server;
         if (server == null || !ReferenceEquals(scene, server.Scene))
             return;
@@ -143,6 +165,7 @@ internal static class ThrustGame
 
         if (req.Entities == null)
         {
+            // Turn the UI's entity ids into the server's actual block entities.
             // Resolve once per selection: TryGetEntity with a null context scans every tracked entity.
             ISecureEntityIds? secure = null;
             foreach (var c in server.SessionComponents.Components)
@@ -157,7 +180,9 @@ internal static class ThrustGame
                 Log.Write($"{missing} of {req.Ids.Count} selected thruster(s) not found on the server; showing rated thrust only for those.");
         }
 
+        // The game's table of thrust classes (ion, atmospheric, hydrogen...) with their efficiency curves.
         var cfg = Singleton<DefinitionManager>.Instance.GetConfiguration<ThrustClassesConfiguration>();
+        // Read every selected thruster's live state.
         var readings = new List<ThrusterReading>(req.Ids.Count);
         for (int i = 0; i < req.Ids.Count; i++)
         {
@@ -184,6 +209,7 @@ internal static class ThrustGame
             Log.Write($"Server read: {string.Join("; ", readings.Select(x => $"{x.ThrustClass} rated {ThrustText.Force(x.RatedN)} now {(x.AvailableN.HasValue ? ThrustText.Force(x.AvailableN.Value) : "?")} eff {x.Efficiency:0.00} on={x.Enabled} powered={x.Powered}"))}");
         }
 
+        // Build the text here, then switch to the UI thread to show it.
         var text = ThrustText.Format(readings, req.SelectedBlocks);
         Dispatcher.UIThread.Post(() => Hooks.Terminal.Run(() =>
         {
@@ -201,8 +227,15 @@ internal static class ThrustGame
         }));
     }
 
+    /// <summary>
+    /// Server thread. Fills in one thruster's live values:
+    ///   available = (block on ? current max thrust : 0) x efficiency of its thrust class here.
+    /// "Current max thrust" is already 0 when the block has no power or fuel.
+    /// </summary>
     private static ThrusterReading Read(Entity entity, ThrusterReading r, ThrustClassesConfiguration cfg)
     {
+        // Find the thruster and block components on the entity. "is" also matches subclasses
+        // (an exact-type lookup would miss them).
         ThrusterComponent? thruster = null;
         CubeBlockComponent? block = null;
         foreach (var c in entity.Components)
@@ -223,6 +256,7 @@ internal static class ThrustGame
             maxNow = td.MaxThrustPower;   // 0 when its power/fuel buffer isn't supplied
         r.Powered = maxNow > 0f || def.ThrustPower <= 0f;
 
+        // Air density and water submersion where the grid is now; they decide the efficiency.
         float density = 0f, water = 0f;
         var grid = block?.Grid?.Entity;
         if (grid != null)
@@ -230,6 +264,7 @@ internal static class ThrustGame
             if (grid.Data.TryGet<AirData>(out var air)) density = air.Density;
             if (grid.Data.TryGet<WaterSubmersionData>(out var sub)) water = sub.Submersion;
         }
+        // Ask the game's own formula, so we match what the ship actually gets.
         r.Efficiency = cfg.ThrustClasses.TryGetValue(def.ThrustClass, out var cls)
             ? GridMovementCollectorComponent.GetThrustEfficiency(in cls, density, water)
             : 1f;
@@ -242,6 +277,7 @@ internal static class ThrustGame
     {
         if (TerminalScreenField == null)
             return;
+        // Find the in-game UI component; its private _terminalScreen is null while the terminal is closed.
         foreach (var sc in client.SessionComponents.Components)
         {
             if (sc.GetType().Name != "SessionInGameUISessionComponent")
@@ -252,6 +288,7 @@ internal static class ThrustGame
         }
     }
 
+    /// <summary>Forget the current selection (terminal closed or world unloaded).</summary>
     public static void Reset()
     {
         lock (Gate)

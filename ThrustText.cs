@@ -1,3 +1,5 @@
+// Turns thruster numbers into the text shown in the terminal. Pure logic on plain data: nothing
+// here touches the game, so it never needs fixing after a game update.
 using System.Globalization;
 using System.Text;
 
@@ -12,24 +14,37 @@ internal struct ThrusterReading
     public float? AvailableN;
     /// <summary>0..1 efficiency of its thrust class at the grid's current air density / water.</summary>
     public float Efficiency;
+    /// <summary>False when the thruster has no power (ion/atmospheric) or no fuel (hydrogen).</summary>
     public bool Powered;
+    /// <summary>False when the block is switched off in the terminal.</summary>
     public bool Enabled;
+    /// <summary>The game's thrust class name, such as Ion, Atmospheric or Hydrogen (used in the log).</summary>
     public string ThrustClass;
 }
 
 /// <summary>Builds the text shown under the block description in the terminal.</summary>
 internal static class ThrustText
 {
+    /// <summary>
+    /// Example output for one thruster:
+    ///   Max thrust: 40.0 kN
+    ///   Available here: 32.0 kN (80% efficiency here)
+    /// The second line only appears when every thruster's live value is known (single player).
+    /// </summary>
+    /// <param name="thrusters">The thrusters in the selection.</param>
+    /// <param name="selectedBlocks">How many blocks are selected in total, thrusters or not.</param>
     public static string Format(IReadOnlyList<ThrusterReading> thrusters, int selectedBlocks)
     {
         if (thrusters.Count == 0)
             return string.Empty;
 
         var sb = new StringBuilder();
+        // Total rated thrust of everything selected.
         float rated = 0f;
         foreach (var t in thrusters)
             rated += t.RatedN;
 
+        // Line 1: rated max thrust (and, for a multi-selection, how many thrusters it covers).
         if (thrusters.Count == 1)
             sb.Append("Max thrust: ").Append(Force(rated));
         else
@@ -39,6 +54,7 @@ internal static class ThrustText
                 sb.Append(" of ").Append(selectedBlocks).Append(" selected blocks");
         }
 
+        // Line 2 needs a live value for every thruster; as a multiplayer client we don't have one.
         bool allKnown = thrusters.All(t => t.AvailableN.HasValue);
         if (!allKnown)
             return sb.ToString();
@@ -48,6 +64,7 @@ internal static class ThrustText
 
         if (thrusters.Count == 1)
         {
+            // One thruster: give the single most useful reason it's below max, if any.
             var t = thrusters[0];
             if (!t.Enabled)
                 sb.Append(" (block is off)");
@@ -58,6 +75,7 @@ internal static class ThrustText
         }
         else
         {
+            // Several thrusters: summarise as "(80% of max, 2 off, 1 without power or fuel)".
             int off = thrusters.Count(t => !t.Enabled);
             int unpowered = thrusters.Count(t => t.Enabled && !t.Powered);
             var notes = new List<string>();
@@ -71,8 +89,10 @@ internal static class ThrustText
         return sb.ToString();
     }
 
+    /// <summary>Formats a force with a sensible unit: N, kN or MN, with fewer decimals for bigger numbers.</summary>
     public static string Force(float newtons)
     {
+        // Invariant culture so the decimal point is always "." whatever the PC's region settings.
         var ci = CultureInfo.InvariantCulture;
         float a = Math.Abs(newtons);
         if (a >= 1_000_000f) return (newtons / 1_000_000f).ToString(a >= 10_000_000f ? "0.0" : "0.00", ci) + " MN";
@@ -80,5 +100,6 @@ internal static class ThrustText
         return newtons.ToString("0", ci) + " N";
     }
 
+    /// <summary>0..1 as a whole percentage, such as 0.8 -> "80%".</summary>
     private static string Percent(float f) => Math.Round(Math.Clamp(f, 0f, 1f) * 100f).ToString(CultureInfo.InvariantCulture) + "%";
 }
