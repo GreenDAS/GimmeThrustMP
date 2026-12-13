@@ -79,6 +79,9 @@ internal static class ThrustGame
         // composite definition contains a ThrusterDefinition. The definition holds the rated thrust.
         var ids = new List<EntityId>();
         var rated = new List<ThrusterReading>();
+        var keys = new List<(string Id, string Guid, string Name)>();   // for asking the host as a guest
+        string gridName = "";
+        float gridMass = 0f;
         foreach (var b in blocks)
         {
             var def = b.Model?.Composite?.Definitions.OfType<ThrusterDefinition>().FirstOrDefault();
@@ -86,15 +89,42 @@ internal static class ThrustGame
                 continue;
             ids.Add(b.Model!.EntityId);
             rated.Add(new ThrusterReading { RatedN = def.ThrustPower, ThrustClass = def.ThrustClass.ToString() ?? "", Enabled = true, Powered = true, Efficiency = 1f });
+            // The terminal's block id is a random GUID that the host's server also knows (it made it),
+            // so the host can look the block up directly. Type + name are the fallback.
+            keys.Add((b.Model.EntityId.EntityGuid.ToString("N"), def.Guid.ToString(), b.DisplayName ?? ""));
+            if (gridName.Length == 0 && b.Model.GridModel is { } gm)
+            {
+                gridName = gm.DisplayName ?? "";
+                gridMass = gm.Mass;
+            }
         }
         if (rated.Count == 0)
         {
             Clear(vm);
+            GuestAvail.Clear();
             return;
         }
 
         // Show the rated values straight away, then hand the selection to the server thread.
         var req = new Request { Vm = vm, Ids = ids, Rated = rated, SelectedBlocks = blocks.Count, Base = info };
+        if (Sessions.Server == null)
+        {
+            // Multiplayer guest: no server here, so ask the host (GuestAvail). Its answer replaces
+            // the status line while this selection is still the one shown.
+            int selected = blocks.Count;
+            string status = Hooks.Link.On
+                ? GuestAvail.Select(gridName, gridMass, keys, rated, (readings, statusText) =>
+                {
+                    if (!ReferenceEquals(req.Vm.DetailsInfo, req.Shown))
+                        return;   // selection changed
+                    Apply(req, readings != null ? ThrustText.Format(readings, selected) : ThrustText.WithStatus(rated, selected, statusText ?? ""));
+                })
+                : "";
+            Apply(req, status.Length > 0 ? ThrustText.WithStatus(rated, selected, status) : ThrustText.Format(rated, selected));
+            Clear(vm);
+            return;
+        }
+        GuestAvail.Clear();
         Apply(req, ThrustText.Format(rated, blocks.Count));
         lock (Gate)
         {
@@ -232,7 +262,7 @@ internal static class ThrustGame
     ///   available = (block on ? current max thrust : 0) x efficiency of its thrust class here.
     /// "Current max thrust" is already 0 when the block has no power or fuel.
     /// </summary>
-    private static ThrusterReading Read(Entity entity, ThrusterReading r, ThrustClassesConfiguration cfg)
+    internal static ThrusterReading Read(Entity entity, ThrusterReading r, ThrustClassesConfiguration cfg)
     {
         // Find the thruster and block components on the entity. "is" also matches subclasses
         // (an exact-type lookup would miss them).
@@ -291,6 +321,7 @@ internal static class ThrustGame
     /// <summary>Forget the current selection (terminal closed or world unloaded).</summary>
     public static void Reset()
     {
+        GuestAvail.Clear();
         lock (Gate)
         {
             _current = null;

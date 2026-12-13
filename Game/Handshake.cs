@@ -16,13 +16,12 @@ internal static class Handshake
     private static volatile bool _showNotice;
 
     /// <summary>Called from Hooks.Declare after PeLink.Define.</summary>
-    public static void Setup()
+    public static void Setup() => GuestAvail.Setup(OnHostState);
+
+    private static void OnHostState(HostState s)
     {
-        PeLink.OnHostStateChanged = s =>
-        {
-            if (s == HostState.No)
-                _showNotice = true;   // shown from the client scene tick
-        };
+        if (s == HostState.No)
+            _showNotice = true;   // shown from the client scene tick
     }
 
     /// <summary>Scene.Tick postfix (client scene): shows the notice on the right thread.</summary>

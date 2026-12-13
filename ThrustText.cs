@@ -89,6 +89,55 @@ internal static class ThrustText
         return sb.ToString();
     }
 
+    // Multiplayer guest: second line while the host is asked, or when it can't answer.
+    public const string AskingHost = "Available here: asking the host...";
+    public const string HostLacksPlugin = "Available here: Host doesn't run Gimme Thrust MP.";
+    public const string HostNotFound = "Available here: the host couldn't find these thrusters.";
+
+    /// <summary>Rated line plus a status line (guest waiting for the host).</summary>
+    public static string WithStatus(IReadOnlyList<ThrusterReading> thrusters, int selectedBlocks, string status)
+    {
+        var s = Format(thrusters, selectedBlocks);
+        return s.Length == 0 ? s : s + "\n" + status;
+    }
+
+    // ---------------- host -> guest reply ----------------
+    // One "avail,eff,enabled,powered" per thruster (newtons rounded, efficiency 0.00, 1/0 flags), joined
+    // with ';'. "?" = that thruster wasn't found.
+
+    public static string EncodeLive(IReadOnlyList<ThrusterReading> list)
+    {
+        var ci = CultureInfo.InvariantCulture;
+        return string.Join(";", list.Select(t => t.AvailableN is float a
+            ? string.Create(ci, $"{MathF.Round(a):0},{t.Efficiency:0.00},{(t.Enabled ? 1 : 0)},{(t.Powered ? 1 : 0)}")
+            : "?"));
+    }
+
+    /// <summary>Fills in live values on the guest's rated list. False if the reply doesn't fit.</summary>
+    public static bool DecodeLive(string s, List<ThrusterReading> rated)
+    {
+        var ci = CultureInfo.InvariantCulture;
+        var parts = s.Split(';');
+        if (parts.Length != rated.Count)
+            return false;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            var r = rated[i];
+            var f = parts[i].Split(',');
+            if (f.Length == 4 && float.TryParse(f[0], NumberStyles.Float, ci, out var a) && float.TryParse(f[1], NumberStyles.Float, ci, out var e))
+            {
+                r.AvailableN = a;
+                r.Efficiency = e;
+                r.Enabled = f[2] == "1";
+                r.Powered = f[3] == "1";
+            }
+            else
+                r.AvailableN = null;
+            rated[i] = r;
+        }
+        return true;
+    }
+
     /// <summary>Formats a force with a sensible unit: N, kN or MN, with fewer decimals for bigger numbers.</summary>
     public static string Force(float newtons)
     {

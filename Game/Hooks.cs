@@ -66,7 +66,13 @@ internal static class Hooks
                 ThrustGame.CheckTerminalOpen(client);
         });
         // Handshake housekeeping: say hello to the host, retry, time out.
-        Link.Run(PeLink.Tick);
+        Link.Run(() =>
+        {
+            PeLink.Tick();
+            // Guest: send or refresh the "available here" request for the selected thrusters.
+            if (Sessions.Server == null)
+                Terminal.Run(GuestAvail.Tick);
+        });
     }
 
     // Harmony postfix on Scene.Tick: shows the guest's notice on the client thread.
