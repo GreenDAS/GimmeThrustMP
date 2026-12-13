@@ -42,21 +42,16 @@ internal static class Hooks
             f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(SceneTickPostfix));
         }, Terminal);
 
-        // TEST: host <-> guest handshake over two borrowed game calls (see Handshake.cs).
-        // If any member is missing in this game build the feature is simply OFF.
-        Link = Feature.Define("Host-guest link (handshake test)", f =>
-        {
-            f.NeedMethod(typeof(Keen.Game2.Simulation.GameSystems.UI.ScreenOpeningSessionComponent), "ReportScreenOpened");
-            f.Prefix(typeof(Keen.Game2.Simulation.GameSystems.UI.ScreenOpeningSessionComponent), "ScreenOpenedByPlayer", typeof(Hooks), nameof(ScreenOpenedPrefix));
-            f.Prefix(typeof(Keen.Game2.Client.WorldObjects.SafeZones.SafeZonesNotificationSessionComponent), "NotifyActionRejected", typeof(Hooks), nameof(SafeZoneNotifyPrefix));
-            Handshake.NotifyClientMethod = f.NeedMethod(typeof(Keen.Game2.Simulation.WorldObjects.SafeZones.SafeZoneNotificationServerSessionComponent), "NotifyClient") as System.Reflection.MethodInfo;
-            f.NeedMethod(typeof(Keen.Game2.Simulation.GameSystems.Identities.IdentitiesSessionComponent), "TryGetClientFromIdentity");
-            f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(LinkTickPostfix));
-        });
+        // Host <-> guest link (shared PeLink.cs, tag "GT"). OFF if this game build lacks a member it uses.
+        Link = PeLink.Define("GT", "GimmeThrustMP");
+        Handshake.Setup();
+        // The guest's one-time "host doesn't run the plugin" notice is shown from a client scene tick.
+        Notice = Feature.Define("Host-guest link notice", f =>
+            f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(LinkTickPostfix)), Link);
     }
 
-    // The host/guest message link (see Handshake.cs). ON only if every member above exists.
-    public static Feature Link = null!;
+    // The host/guest message link (see PeLink.cs). ON only if every member it needs exists.
+    public static Feature Link = null!, Notice = null!;
 
     /// <summary>Engine thread, 1 Hz (called by the plugin's pump).</summary>
     public static void Tick()
@@ -71,31 +66,12 @@ internal static class Hooks
                 ThrustGame.CheckTerminalOpen(client);
         });
         // Handshake housekeeping: say hello to the host, retry, time out.
-        Link.Run(Handshake.Tick);
+        Link.Run(PeLink.Tick);
     }
 
-    // Harmony prefix on the host's "player opened a screen" handler. A prefix runs BEFORE the
-    // original method; returning false skips the original. Our hidden messages ride on the screen
-    // name, so Handshake swallows them (false) and lets real screen names through (true).
-    private static bool ScreenOpenedPrefix(string screenName, Keen.Game2.Simulation.GameSystems.Ownership.IdentityId player)
-    {
-        bool runOriginal = true;
-        Link.Run(() => runOriginal = Handshake.OnScreenOpenedByPlayer(screenName, player));
-        return runOriginal;
-    }
-
-    // Harmony prefix on the guest's safe-zone "action rejected" notification. The host's replies
-    // ride on its message text; Handshake swallows those so the player never sees them.
-    private static bool SafeZoneNotifyPrefix(string rejectMessage)
-    {
-        bool runOriginal = true;
-        Link.Run(() => runOriginal = Handshake.OnSafeZoneNotification(rejectMessage));
-        return runOriginal;
-    }
-
-    // Harmony postfix on Scene.Tick for the link: lets Handshake send queued messages on the right thread.
+    // Harmony postfix on Scene.Tick: shows the guest's notice on the client thread.
     private static void LinkTickPostfix(Scene __instance) =>
-        Link.Run(() => Handshake.OnSceneTick(__instance));
+        Notice.Run(() => Handshake.OnSceneTick(__instance));
 
     // Harmony postfix: runs right after ControlPanelViewModel.UpdateBlockDetailsInfo.
     // "__instance" is Harmony's name for the object the original method ran on.
