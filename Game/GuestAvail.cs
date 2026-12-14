@@ -315,6 +315,7 @@ internal static class GuestAvail
     }
 
     /// <summary>The player's character and, if seated, the seat block, from the game's possession list.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]   // uses playtest-only game types: keep them out of callers' JIT
     private static (Entity? Character, Entity? Seat) PlayerBody(Session server, IdentityId player)
     {
         Entity? character = null, seat = null;
