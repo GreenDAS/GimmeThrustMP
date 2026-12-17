@@ -3,6 +3,7 @@
 // something, only that feature is switched off (with a line in the log) instead of crashing.
 using Keen.Game2.Client.UI.TerminalScreen.ControlPanel;
 using Keen.VRage.DCS.Scenes;
+using GreensUtil;
 using SE2Core;
 
 namespace GimmeThrustMP.Game;
@@ -12,7 +13,10 @@ namespace GimmeThrustMP.Game;
 ///  - Terminal: rated max thrust of the selected thruster(s) under the block description in the
 ///    terminal Control Panel (UI thread, client-side definitions only).
 ///  - Live:     adds "Available here" (power/fuel, on/off, atmosphere efficiency), read on the
-///              in-process server in single player and refreshed about once a second.
+///              in-process server in single player and when hosting, refreshed about once a second.
+///  - Guest:    the same "Available here" for a multiplayer guest, worked out from the guest's own
+///              game (the selected blocks' status in the Control Panel + the grid's air density).
+///              Since 2026-12-15 the plugin sends nothing over the network: the host doesn't need it.
 /// </summary>
 [FeatureDeclarations]
 internal static class Hooks
@@ -36,22 +40,26 @@ internal static class Hooks
         });
 
         // Depends on Terminal (last argument): it only adds to the text Terminal shows.
-        Live = Feature.Define("Available thrust here (single player)", f =>
+        Live = Feature.Define("Available thrust here (single player and host)", f =>
         {
             // Runs after every game simulation tick, on every scene (client and server).
             f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(SceneTickPostfix));
         }, Terminal);
 
-        // Host <-> guest link (shared PeLink.cs, tag "GT"). OFF if this game build lacks a member it uses.
-        Link = PeLink.Define("GT", "GimmeThrustMP");
-        Handshake.Setup();
-        // The guest's one-time "host doesn't run the plugin" notice is shown from a client scene tick.
-        Notice = Feature.Define("Host-guest link notice", f =>
-            f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(LinkTickPostfix)), Link);
+        // Multiplayer guest (no server in this process). Depends on Terminal: it only adds to its text.
+        // (Replaced the host-guest link and its host request on 2026-12-15.)
+        Guest = Feature.Define("Available thrust here (multiplayer guest)", f =>
+        {
+            // A terminal screen was opened: remember it, so a selection can find the block the
+            // terminal was opened on (its grid's air density). ".ctor" is Harmony's name for a constructor.
+            f.Postfix(typeof(Keen.Game2.Client.UI.TerminalScreen.TerminalScreenViewModel), ".ctor", typeof(Hooks), nameof(TerminalCtorPostfix));
+            // Every simulation tick, every scene: the client scene's tick reads the air density.
+            f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(GuestTickPostfix));
+        }, Terminal);
     }
 
-    // The host/guest message link (see PeLink.cs). ON only if every member it needs exists.
-    public static Feature Link = null!, Notice = null!;
+    // Guest feature (see Declare). ON only if every hook it needs exists in this game build.
+    public static Feature Guest = null!;
 
     /// <summary>Engine thread, 1 Hz (called by the plugin's pump).</summary>
     public static void Tick()
@@ -59,25 +67,21 @@ internal static class Hooks
         Terminal.Run(() =>
         {
             // No client session means no world is loaded: forget any selection.
-            var client = Sessions.Client;
+            var client = Greens.Client;   // kept current by greensutil
             if (client == null)
                 ThrustGame.Reset();
             else
                 ThrustGame.CheckTerminalOpen(client);
         });
-        // Handshake housekeeping: say hello to the host, retry, time out.
-        Link.Run(() =>
-        {
-            PeLink.Tick();
-            // Guest: send or refresh the "available here" request for the selected thrusters.
-            if (Sessions.Server == null)
-                Terminal.Run(GuestAvail.Tick);
-        });
     }
 
-    // Harmony postfix on Scene.Tick: shows the guest's notice on the client thread.
-    private static void LinkTickPostfix(Scene __instance) =>
-        Notice.Run(() => Handshake.OnSceneTick(__instance));
+    // Harmony postfix on the TerminalScreenViewModel constructor (guest feature).
+    private static void TerminalCtorPostfix(Keen.Game2.Client.UI.TerminalScreen.TerminalScreenViewModel __instance) =>
+        Guest.Run(() => ThrustGame.OnTerminalBuilt(__instance));
+
+    // Harmony postfix on Scene.Tick (guest feature): reads on the guest's client scene.
+    private static void GuestTickPostfix(Scene __instance) =>
+        Guest.Run(() => ThrustGame.OnClientSceneTick(__instance));
 
     // Harmony postfix: runs right after ControlPanelViewModel.UpdateBlockDetailsInfo.
     // "__instance" is Harmony's name for the object the original method ran on.

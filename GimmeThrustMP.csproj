@@ -78,5 +78,19 @@
     </Reference>
   </ItemGroup>
 
+  <!-- greensutil, GreenDAS's shared helper plugin (log, sessions, Grid, Thruster, TerminalIds, Lookup).
+       Referenced, never copied (Private=false): players load the one GreensUtil.dll that comes FIRST in
+       the -plugins: launch line. Built from ..\GreensUtil (its deploy.cmd puts it in bin\Deploy).
+       Override with -p:GreensUtilDll=<path> to build against another copy. -->
+  <PropertyGroup>
+    <GreensUtilDll Condition="'$(GreensUtilDll)' == ''">$(MSBuildThisFileDirectory)..\GreensUtil\bin\Deploy\GreensUtil.dll</GreensUtilDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="GreensUtil">
+      <HintPath>$(GreensUtilDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
 </Project>
 

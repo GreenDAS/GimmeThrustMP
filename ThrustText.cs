@@ -1,4 +1,4 @@
-// Turns thruster numbers into the text shown in the terminal. Pure logic on plain data: nothing
+﻿// Turns thruster numbers into the text shown in the terminal. Pure logic on plain data: nothing
 // here touches the game, so it never needs fixing after a game update.
 using System.Globalization;
 using System.Text;
@@ -18,6 +18,10 @@ internal struct ThrusterReading
     public bool Powered;
     /// <summary>False when the block is switched off in the terminal.</summary>
     public bool Enabled;
+    /// <summary>True when the whole grid is switched off (multiplayer guest reading only).</summary>
+    public bool GridOff;
+    /// <summary>True when the block is damaged or not fully built (multiplayer guest reading only).</summary>
+    public bool Broken;
     /// <summary>The game's thrust class name, such as Ion, Atmospheric or Hydrogen (used in the log).</summary>
     public string ThrustClass;
 }
@@ -29,7 +33,7 @@ internal static class ThrustText
     /// Example output for one thruster:
     ///   Max thrust: 40.0 kN
     ///   Available here: 32.0 kN (80% efficiency here)
-    /// The second line only appears when every thruster's live value is known (single player).
+    /// The second line only appears when every thruster's live value is known.
     /// </summary>
     /// <param name="thrusters">The thrusters in the selection.</param>
     /// <param name="selectedBlocks">How many blocks are selected in total, thrusters or not.</param>
@@ -54,7 +58,7 @@ internal static class ThrustText
                 sb.Append(" of ").Append(selectedBlocks).Append(" selected blocks");
         }
 
-        // Line 2 needs a live value for every thruster; as a multiplayer client we don't have one.
+        // Line 2 needs a live value for every thruster (not known yet, or not readable).
         bool allKnown = thrusters.All(t => t.AvailableN.HasValue);
         if (!allKnown)
             return sb.ToString();
@@ -68,6 +72,10 @@ internal static class ThrustText
             var t = thrusters[0];
             if (!t.Enabled)
                 sb.Append(" (block is off)");
+            else if (t.GridOff)
+                sb.Append(" (grid is off)");
+            else if (t.Broken)
+                sb.Append(" (damaged or not finished)");
             else if (!t.Powered)
                 sb.Append(" (no power or fuel)");
             else if (t.Efficiency < 0.999f)
@@ -77,11 +85,15 @@ internal static class ThrustText
         {
             // Several thrusters: summarise as "(80% of max, 2 off, 1 without power or fuel)".
             int off = thrusters.Count(t => !t.Enabled);
-            int unpowered = thrusters.Count(t => t.Enabled && !t.Powered);
+            int gridOff = thrusters.Count(t => t.Enabled && t.GridOff);
+            int broken = thrusters.Count(t => t.Enabled && !t.GridOff && t.Broken);
+            int unpowered = thrusters.Count(t => t.Enabled && !t.GridOff && !t.Broken && !t.Powered);
             var notes = new List<string>();
             if (rated > 0f && available < rated * 0.999f)
                 notes.Add(Percent(available / rated) + " of max");
             if (off > 0) notes.Add(off + " off");
+            if (gridOff > 0) notes.Add(gridOff + " on a grid that is off");
+            if (broken > 0) notes.Add(broken + " damaged or not finished");
             if (unpowered > 0) notes.Add(unpowered + " without power or fuel");
             if (notes.Count > 0)
                 sb.Append(" (").Append(string.Join(", ", notes)).Append(')');
@@ -89,53 +101,14 @@ internal static class ThrustText
         return sb.ToString();
     }
 
-    // Multiplayer guest: second line while the host is asked, or when it can't answer.
-    public const string AskingHost = "Available here: asking the host...";
-    public const string HostLacksPlugin = "Available here: Host doesn't run Gimme Thrust MP.";
-    public const string HostNotFound = "Available here: the host couldn't find these thrusters.";
+    // Multiplayer guest: second line when the air density where the ship is can't be read.
+    public const string NoAirData = "Available here: couldn't read the air density here.";
 
-    /// <summary>Rated line plus a status line (guest waiting for the host).</summary>
+    /// <summary>Rated line plus a status line (used when "Available here" can't be worked out).</summary>
     public static string WithStatus(IReadOnlyList<ThrusterReading> thrusters, int selectedBlocks, string status)
     {
         var s = Format(thrusters, selectedBlocks);
         return s.Length == 0 ? s : s + "\n" + status;
-    }
-
-    // ---------------- host -> guest reply ----------------
-    // One "avail,eff,enabled,powered" per thruster (newtons rounded, efficiency 0.00, 1/0 flags), joined
-    // with ';'. "?" = that thruster wasn't found.
-
-    public static string EncodeLive(IReadOnlyList<ThrusterReading> list)
-    {
-        var ci = CultureInfo.InvariantCulture;
-        return string.Join(";", list.Select(t => t.AvailableN is float a
-            ? string.Create(ci, $"{MathF.Round(a):0},{t.Efficiency:0.00},{(t.Enabled ? 1 : 0)},{(t.Powered ? 1 : 0)}")
-            : "?"));
-    }
-
-    /// <summary>Fills in live values on the guest's rated list. False if the reply doesn't fit.</summary>
-    public static bool DecodeLive(string s, List<ThrusterReading> rated)
-    {
-        var ci = CultureInfo.InvariantCulture;
-        var parts = s.Split(';');
-        if (parts.Length != rated.Count)
-            return false;
-        for (int i = 0; i < parts.Length; i++)
-        {
-            var r = rated[i];
-            var f = parts[i].Split(',');
-            if (f.Length == 4 && float.TryParse(f[0], NumberStyles.Float, ci, out var a) && float.TryParse(f[1], NumberStyles.Float, ci, out var e))
-            {
-                r.AvailableN = a;
-                r.Efficiency = e;
-                r.Enabled = f[2] == "1";
-                r.Powered = f[3] == "1";
-            }
-            else
-                r.AvailableN = null;
-            rated[i] = r;
-        }
-        return true;
     }
 
     /// <summary>Formats a force with a sensible unit: N, kN or MN, with fewer decimals for bigger numbers.</summary>

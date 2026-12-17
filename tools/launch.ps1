@@ -1,9 +1,12 @@
 # Starts Space Engineers 2 (retail, Steam) with the GimmeThrustMP.dll sitting next to this script.
+# GimmeThrustMP needs greensutil: GreensUtil.dll (also next to this script) goes FIRST in -plugins:.
 # A plugin needs the game build it was made for or newer - an older game refuses it. package.ps1
 # records that build in built-for.txt; if Steam's install is older, update the game in Steam.
 $ErrorActionPreference = "Stop"
 $plugin = Join-Path $PSScriptRoot "GimmeThrustMP.dll"
 if (-not (Test-Path $plugin)) { throw "GimmeThrustMP.dll not found next to this script." }
+$greens = Join-Path $PSScriptRoot "GreensUtil.dll"
+if (-not (Test-Path $greens)) { throw "GreensUtil.dll not found next to this script. It comes in the same zip as GimmeThrustMP.dll." }
 $minVersion = [version]"0.0"
 $builtFor = Join-Path $PSScriptRoot "built-for.txt"
 if (Test-Path $builtFor) { [void][version]::TryParse((Get-Content $builtFor -Raw).Trim(), [ref]$minVersion) }
@@ -22,7 +25,8 @@ if ($version -and $version -lt $minVersion) {
 
 $gameExe = Join-Path $gameDir "SpaceEngineers2.exe"
 Write-Host "Game:   $gameExe ($version)"
-Write-Host "Plugin: $plugin"
+Write-Host "Plugins: $greens; $plugin"
 Write-Host "Log:    $env:APPDATA\SpaceEngineers2\GimmeThrustMP\"
 # Launching the exe directly is fine: the game asks Steam to relaunch it and -plugins: survives.
-Start-Process $gameExe -WorkingDirectory $gameDir -ArgumentList "`"-plugins:$plugin`""
+# greensutil first: the game loads -plugins: strictly left to right.
+Start-Process $gameExe -WorkingDirectory $gameDir -ArgumentList "`"-plugins:$greens;$plugin`""

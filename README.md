@@ -11,6 +11,10 @@ save you care about first.
 
 ## Download and install (no building needed)
 
+**Needs greensutil:** this plugin requires `GreensUtil.dll` ([greensutil](https://github.com/GreenDAS/GreensUtil), GreenDAS's shared helper plugin). A copy is in the zip. It must be **first** in `-plugins:`.
+
+**This build is untested in game.**
+
 This copy is for the Space Engineers 2 **multiplayer playtest**, which is its own app in your
 Steam library.
 
@@ -19,11 +23,14 @@ button if you want it (see [Build it yourself](#build-it-yourself)).
 
 1. Download **[GimmeThrustMP.zip](https://github.com/GreenDAS/GimmeThrustMP/releases/latest/download/GimmeThrustMP.zip)**. It holds only the plugin, no source code.
    (It's also on this repo's [Releases](https://github.com/GreenDAS/GimmeThrustMP/releases) page, on the right.)
-2. Unzip it anywhere. Keep `GimmeThrustMP.dll` and `0Harmony.dll` together in the same folder;
-   the plugin needs Harmony next to it.
+2. Unzip it anywhere. Keep `GimmeThrustMP.dll`, `GreensUtil.dll` and `0Harmony.dll` together in
+   the same folder; the plugin needs Harmony next to it.
 3. In your Steam library, right-click the Space Engineers 2 playtest, choose **Properties**, and in
-   **Launch Options** add the full path to the DLL:
-   `-plugins:"C:\full\path\to\GimmeThrustMP.dll"`
+   **Launch Options** add the full paths to the DLLs, with **GreensUtil.dll first**:
+   `-plugins:"C:\full\path\to\GreensUtil.dll;C:\full\path\to\GimmeThrustMP.dll"`
+   Gimme Thrust is built on greensutil, a shared helper plugin by GreenDAS. The game loads plugins
+   left to right, so greensutil has to come before every plugin that uses it. If you already run
+   another GreenDAS plugin, list GreensUtil.dll only once, at the start.
    To run several plugins at once, list every DLL inside one `-plugins:"..."`, separated by semicolons.
 4. Start the playtest from Steam.
 5. Load a world, open the terminal (K) on a ship, go to the Control Panel and select a thruster. Its max thrust shows under the block description.
@@ -31,7 +38,8 @@ button if you want it (see [Build it yourself](#build-it-yourself)).
 ## What it does
 
 - **Max thrust**: the thruster's rated maximum thrust from its block definition (for example 40.0 kN for a large atmospheric thruster).
-- **Available here** (single player): what it can give right now, at the ship's current spot. That counts whether the block is on, whether it has power or fuel, and its thrust-type efficiency at the current air density (ion thrusters weaken in air, atmospheric ones in space) or under water. It refreshes about once a second while the thruster stays selected.
+- **Available here**: what it can give right now, at the ship's current spot. That counts whether the block is on, whether it has power or fuel, whether it is built and undamaged, and its thrust-type efficiency at the current air density (ion thrusters weaken in air, atmospheric ones in space). In single player and when you host, it also counts water. It refreshes about once a second while the thruster stays selected.
+- Works in single player, when you host, and when you join someone else's game. Only you need the plugin: it sends nothing over the network, so the host doesn't need it.
 - Select several blocks and it sums all selected thrusters and says how many are off or without power.
 - Nothing is saved into your world, and the game's own values are never changed.
 
@@ -41,13 +49,14 @@ None. It needs no keys.
 
 ## Known limits
 
-- "Available here" needs single player (it reads the in-process server). As a multiplayer client you only see the rated max thrust.
+- When you join someone else's game, "Available here" counts the ship as out of water: only the host's game knows how deep a ship is in water. Everywhere else (air, power, on/off) it matches what the host sees.
 - The rated value comes from the block definition; mods that change thrust at runtime aren't reflected in it.
 - Built against Space Engineers 2 4.1.1.97 (Steam). A game update can break it.
 
 ## Logs
 
-- Plugin: `%APPDATA%\SpaceEngineers2\GimmeThrustMP\`
+- Plugin: `%APPDATA%\SpaceEngineers2\GimmeThrustMP\GimmeThrustMP.log` (one file, started fresh each launch).
+  If it says greensutil isn't loaded, put GreensUtil.dll first in the launch options.
 - Game: `%APPDATA%\SpaceEngineers2\Temp\Logs\` (search for "Plugin NOT loaded" if nothing happens)
 
 ## Third-party
@@ -73,6 +82,10 @@ You only need this if you want to change the code: the plugin zip above already 
    Give the playtest's path: without it, the build finds the regular game instead, and a DLL
    built against the regular game may not load in the playtest. `GimmeThrustMP.dll` and
    `0Harmony.dll` appear in `bin\Release\`. Use them like the files in the plugin zip.
+
+   The build also needs `GreensUtil.dll` (greensutil, built from its own source).
+   It looks for it in `..\GreensUtil\bin\Deploy\`; point it elsewhere with
+   `-p:GreensUtilDll="C:\path\to\GreensUtil.dll"`.
 
 Handy scripts in the repo:
 

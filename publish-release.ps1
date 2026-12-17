@@ -1,4 +1,4 @@
-﻿# Publishes a GitHub Release of this plugin, so players can download it ready to use without
+# Publishes a GitHub Release of this plugin, so players can download it ready to use without
 # the source code. The README's download link (releases/latest/download/GimmeThrustMP.zip) always
 # points at the newest release.
 #
@@ -82,6 +82,10 @@ New-Item -ItemType Directory $stage | Out-Null
 
 Copy-Item (Join-Path $bin "$name.dll") $stage
 Copy-Item (Join-Path $bin "0Harmony.dll") $stage
+# greensutil ships in every release zip (Dan's rule): GreensUtil.dll must load FIRST in -plugins:.
+$greens = Join-Path $repo "..\GreensUtil\bin\Release\GreensUtil.dll"
+if (-not (Test-Path $greens)) { throw "GreensUtil.dll not found at $greens. Build greensutil Release first (cd ..\GreensUtil; dotnet build -c Release)." }
+Copy-Item $greens $stage
 $harmonyLicense = Join-Path $repo "tools\0Harmony-LICENSE.txt"
 if (-not (Test-Path $harmonyLicense)) { throw "tools\0Harmony-LICENSE.txt is missing; it must ship with 0Harmony.dll." }
 Copy-Item $harmonyLicense $stage
@@ -148,7 +152,9 @@ $body = @{
     tag_name         = $tag
     target_commitish = (git -C $repo rev-parse HEAD)
     name             = "$name $tag"
-    body             = "Ready to use: download **$name.zip** below, unzip it, and follow the steps in README.txt. You don't need the source code files."
+    body             = "Ready to use: download **$name.zip** below, unzip it, and follow the steps in README.txt. You don't need the source code files.`n`n" +
+                       "Needs greensutil ([GreenDAS/GreensUtil](https://github.com/GreenDAS/GreensUtil)): a copy of **GreensUtil.dll** is included in the zip. Put GreensUtil.dll **first** in the game's ``-plugins:`` launch option.`n`n" +
+                       "Built for the Space Engineers 2 multiplayer playtest. Not tested in game yet."
 } | ConvertTo-Json
 $release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$slug/releases" -Headers $headers -Body $body -ContentType "application/json"
 Invoke-RestMethod -Method Post -Uri "https://uploads.github.com/repos/$slug/releases/$($release.id)/assets?name=$name.zip" `
