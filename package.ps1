@@ -1,5 +1,5 @@
 # Builds Release and zips a package a player can run without building anything:
-#   GimmeThrustMP.dll, GreensUtil.dll (greensutil, which must load first), 0Harmony.dll, launch.cmd (double-click), launch.ps1, find-game.ps1, README.md, 0Harmony-LICENSE.txt,
+#   GimmeThrustMP.dll, 0Harmony.dll, launch.cmd (double-click), launch.ps1, find-game.ps1, README.md, 0Harmony-LICENSE.txt,
 #   built-for.txt (the game build it was compiled against - the launcher won't pick an older one)
 # Output: dist\GimmeThrustMP_v<version>.zip
 param([string]$Version = "0.1.0")
@@ -17,10 +17,8 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 
 Copy-Item (Join-Path $repo "bin\Release\$name.dll") $stage
 Copy-Item (Join-Path $repo "bin\Release\0Harmony.dll") $stage
-# greensutil ships in every release zip (Dan's rule), so players always have a copy.
-$greens = Join-Path $repo "..\GreensUtil\bin\Deploy\GreensUtil.dll"
-if (-not (Test-Path $greens)) { throw "GreensUtil.dll not found at $greens. Build greensutil first (..\GreensUtil\deploy.cmd)." }
-Copy-Item $greens $stage
+# GreensUtil.dll is NOT bundled (Dan's rule, 2026-12-17): players install greensutil separately
+# from https://github.com/GreenDAS/GreensUtil/releases/latest and load it first in -plugins:.
 Copy-Item (Join-Path $repo "tools\launch.cmd") $stage
 Copy-Item (Join-Path $repo "tools\launch.ps1") $stage
 Copy-Item (Join-Path $repo "tools\find-game.ps1") $stage

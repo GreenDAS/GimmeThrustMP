@@ -11,7 +11,7 @@ save you care about first.
 
 ## Download and install (no building needed)
 
-**Needs greensutil:** this plugin requires `GreensUtil.dll` ([greensutil](https://github.com/GreenDAS/GreensUtil), GreenDAS's shared helper plugin). A copy is in the zip. It must be **first** in `-plugins:`.
+**Needs greensutil:** this plugin requires `GreensUtil.dll` (greensutil, GreenDAS's shared helper plugin). GreensUtil is a **separate plugin and is not in this zip**: download it from **[GreensUtil releases](https://github.com/GreenDAS/GreensUtil/releases/latest)** and put `GreensUtil.dll` **first** in `-plugins:`, ahead of this plugin.
 
 **This build is untested in game.**
 
@@ -23,8 +23,9 @@ button if you want it (see [Build it yourself](#build-it-yourself)).
 
 1. Download **[GimmeThrustMP.zip](https://github.com/GreenDAS/GimmeThrustMP/releases/latest/download/GimmeThrustMP.zip)**. It holds only the plugin, no source code.
    (It's also on this repo's [Releases](https://github.com/GreenDAS/GimmeThrustMP/releases) page, on the right.)
-2. Unzip it anywhere. Keep `GimmeThrustMP.dll`, `GreensUtil.dll` and `0Harmony.dll` together in
-   the same folder; the plugin needs Harmony next to it.
+2. Unzip it anywhere. Keep `GimmeThrustMP.dll` and `0Harmony.dll` together in the same folder;
+   the plugin needs Harmony next to it. Download greensutil separately from
+   [GreensUtil releases](https://github.com/GreenDAS/GreensUtil/releases/latest) (once, for all GreenDAS plugins).
 3. In your Steam library, right-click the Space Engineers 2 playtest, choose **Properties**, and in
    **Launch Options** add the full paths to the DLLs, with **GreensUtil.dll first**:
    `-plugins:"C:\full\path\to\GreensUtil.dll;C:\full\path\to\GimmeThrustMP.dll"`
@@ -83,7 +84,7 @@ You only need this if you want to change the code: the plugin zip above already 
    built against the regular game may not load in the playtest. `GimmeThrustMP.dll` and
    `0Harmony.dll` appear in `bin\Release\`. Use them like the files in the plugin zip.
 
-   The build also needs `GreensUtil.dll` (greensutil, built from its own source).
+   The build also needs `GreensUtil.dll` (greensutil: from its [releases](https://github.com/GreenDAS/GreensUtil/releases/latest) or built from its own source).
    It looks for it in `..\GreensUtil\bin\Deploy\`; point it elsewhere with
    `-p:GreensUtilDll="C:\path\to\GreensUtil.dll"`.
 
